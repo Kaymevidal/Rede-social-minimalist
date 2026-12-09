@@ -1,325 +1,302 @@
 # Rede Social Minimalista
 
-API REST robusta em Spring Boot 3 com autenticacao, feed personalizado e sistema de followers.
+API REST em Spring Boot 3 com usuários, posts, curtidas, sistema de seguidores e feed
+personalizado. Projeto de portfólio, construído para exercitar modelagem de domínio,
+paginação e design de API REST.
 
-Uma rede social backend production-ready construida com Spring Boot 3 e Java 21. Foco em padroes REST, seguranca e performance. Containerizada com Docker para deploy facil.
+> **Estado atual:** a API está funcional e os endpoints abaixo respondem, mas **ainda não
+> existe camada de autenticação**. Todos os endpoints estão abertos. A autenticação por
+> JWT está desenhada e planejada — veja [Autenticação (planejado)](#autenticação-planejado)
+> e [Limitações conhecidas](#limitações-conhecidas). Não use em produção neste estado.
 
-## Problema Resolvido
+## O problema
 
-APIs de rede social costumam ser:
-- Monoliticas e dificeis de manter
-- Sem autenticacao adequada
-- Feed desotimizado (N+1 queries)
-- Sem containerizacao
+Um feed social parece simples até você precisar responder "quais posts das pessoas que eu
+sigo, em ordem, paginados, com a contagem de curtidas e indicando quais eu já curti" sem
+fazer uma consulta por post. O projeto existe para resolver esse tipo de problema:
+relacionamento muitos-para-muitos entre usuários, contagem denormalizada de curtidas e
+paginação consistente em todas as listagens.
 
-Este projeto mostra como fazer tudo certo desde o inicio.
+## O que está implementado
 
-## Tech Stack
+- **Usuários** — cadastro com validação de username, e-mail e senha; atualização de perfil
+  (bio, avatar); remoção; listagem paginada. Senha gravada apenas como hash BCrypt.
+- **Posts** — criação com limite de 280 caracteres, edição, remoção, listagem geral e por
+  autor, todas paginadas.
+- **Curtidas** — curtir e descurtir, com contador denormalizado em `posts.likes_count` para
+  evitar `COUNT` a cada leitura, e o campo `likedByViewer` na resposta.
+- **Seguidores** — seguir e deixar de seguir, com listagem paginada de seguidores e de
+  quem o usuário segue.
+- **Feed** — posts dos usuários seguidos, paginado.
+- **Paginação** — padrão de 20 itens por página, máximo de 100, com um envelope
+  `PageResponse` uniforme (`content`, `page`, `size`, `totalElements`, `totalPages`,
+  `first`, `last`).
+- **Tratamento de erro** — `GlobalExceptionHandler` centralizado, com `BusinessException` e
+  `ResourceNotFoundException` próprias.
+- **Documentação interativa** — OpenAPI 3 via springdoc, em `/swagger-ui.html`.
+- **Índices** — declarados nas entidades para os acessos mais frequentes: `users.username`,
+  `users.email`, `posts.user_id`, `posts.created_at`, `follows.follower_id`,
+  `follows.following_id`, `likes.post_id`, `likes.user_id`.
 
-Backend:       Spring Boot 3.x | Java 21
-Banco:         MySQL 8+
-Autenticacao:  JWT Token
-ORM:           JPA/Hibernate
-Cache:         Redis (optional)
-DevOps:        Docker | Docker Compose
+## Autenticação (planejado)
 
-## Arquitetura
+A autenticação **não está implementada**. O desenho pretendido, para uma próxima etapa:
 
-REST API (Spring Boot)
-|
-Controllers --> Services --> JPA
-|
-  User Controller
-  Post Controller
-  Follow Controller
-  Feed Controller
-|
-MySQL Database
+| Endpoint planejado | Finalidade |
+|---|---|
+| `POST /api/auth/register` | Criar conta e devolver o par de tokens |
+| `POST /api/auth/login` | Autenticar e devolver `accessToken` e `refreshToken` |
+| `POST /api/auth/refresh` | Trocar um refresh token válido por um novo access token |
 
-## Features
+Decisões já tomadas sobre esse desenho:
 
-### 1. Gerenciamento de Usuarios
+- JWT assinado em HS256, enviado no header `Authorization: Bearer <token>`
+- Access token de vida curta e refresh token de vida longa, com rotação
+- `SecurityFilterChain` do Spring Security validando o token e populando o contexto
+- O `authorId` dos posts e o `followerId` das operações de seguir passam a vir do token,
+  não do corpo nem da URL — hoje eles vêm do cliente, que é justamente o que a
+  autenticação precisa corrigir
+- CORS configurável por ambiente
 
-POST   /api/users              // Criar usuario
-GET    /api/users/{id}         // Buscar perfil
-PUT    /api/users/{id}         // Atualizar perfil
-DELETE /api/users/{id}         // Deletar conta
+A senha já é tratada corretamente hoje: `BCryptPasswordEncoder` em `UserService`, nunca
+armazenada em texto. O que falta é a emissão e a verificação do token.
 
-- Validacao de email unico
-- Hash seguro de senhas (bcrypt)
-- Atualizacao de bio e foto
+## Stack
 
-### 2. Autenticacao JWT
+| Peça | Versão |
+| --- | --- |
+| Java | 21 |
+| Spring Boot | 3.2.5 |
+| Persistência | Spring Data JPA / Hibernate |
+| Banco | MySQL 8 |
+| Validação | Jakarta Bean Validation (`spring-boot-starter-validation`) |
+| Hash de senha | BCrypt (`spring-security-crypto`) |
+| Documentação | springdoc-openapi 2.5.0 |
+| Build | Maven |
+| Container | Docker multi-stage + Docker Compose |
 
-POST /api/auth/login           // Login
-POST /api/auth/refresh         // Refresh token
-// Header: Authorization: Bearer <token>
+## Pré-requisitos
 
-- Token JWT com expiracao
-- Refresh token automatico
-- Seguranca CORS configuravel
+- JDK 21
+- Maven 3.9+
+- MySQL 8 — ou Docker, que sobe o banco junto
 
-### 3. Sistema de Posts
+## Instalação e execução
 
-POST   /api/posts              // Criar post
-GET    /api/posts/{id}         // Buscar post
-PUT    /api/posts/{id}         // Editar proprio post
-DELETE /api/posts/{id}         // Deletar proprio post
-GET    /api/posts              // Listar com paginacao
+### Com Docker (recomendado)
 
-- Timestamps automaticos (created_at, updated_at)
-- Suporte a paginacao
-- Soft delete (arquivamento)
+Sobe a aplicação e o MySQL juntos, sem instalar nada além do Docker:
 
-### 4. Sistema de Followers
+```bash
+git clone https://github.com/Kaymevidal/Rede-social-minimalist.git
+cd Rede-social-minimalist
+cp .env.example .env
+docker compose up --build
+```
 
-POST   /api/users/{id}/follow      // Seguir usuario
-DELETE /api/users/{id}/follow      // Deixar de seguir
-GET    /api/users/{id}/followers   // Listar seguidores
-GET    /api/users/{id}/following   // Listar seguindo
+A API fica em <http://localhost:8080> e a documentação em
+<http://localhost:8080/swagger-ui.html>.
 
-- Validacoes (nao seguir a si mesmo)
-- Relacionamentos otimizados
+### Local
 
-### 5. Feed Personalizado
+Requer um MySQL 8 em execução. O schema é criado automaticamente
+(`createDatabaseIfNotExist=true` e `ddl-auto=update`).
 
-GET /api/feed                  // Feed dos seguidos
-GET /api/feed/trending         // Posts populares
-
-- Otimizado com indices no banco
-- Ordem por data + relevancia
-- Suporte a filtros (hashtags, etc)
-
-## Como Usar
-
-### Pre-requisitos
-
-- Java 21+
-- MySQL 8+
-- Maven 3.8+
-- Docker (opcional)
-
-### Setup Local
-
-# 1. Clone
-git clone https://github.com/Kaymevidal/Rede-social-minimalista.git
-cd Rede-social-minimalista
-
-# 2. Configure banco de dados
-# application.properties
-spring.datasource.url=jdbc:mysql://localhost:3306/rede_social
-spring.datasource.username=root
-spring.datasource.password=sua_senha
-
-# 3. Build
-mvn clean package
-
-# 4. Execute
+```bash
+git clone https://github.com/Kaymevidal/Rede-social-minimalist.git
+cd Rede-social-minimalist
+export DB_HOST=localhost DB_PORT=3306 DB_NAME=redesocial DB_USER=root DB_PASS=root
 mvn spring-boot:run
-# API roda em http://localhost:8080
+```
 
-### Com Docker
+### Variáveis de ambiente
 
-# Build imagem
-docker build -t rede-social:1.0 .
+Todas têm valor padrão, definido em `src/main/resources/application.properties`:
 
-# Compose com MySQL
-docker-compose up -d
+| Variável | Padrão |
+|---|---|
+| `DB_HOST` | `localhost` |
+| `DB_PORT` | `3306` |
+| `DB_NAME` | `redesocial` |
+| `DB_USER` | `root` |
+| `DB_PASS` | `root` |
+| `SERVER_PORT` | `8080` |
 
-# API em http://localhost:8080
+## API
 
-## Exemplo de Uso
+Todos os endpoints de listagem aceitam `?page=` e `?size=` e devolvem `PageResponse`.
 
-### 1. Criar Usuario
+### Usuários — `/api/users`
 
-POST http://localhost:8080/api/users
-Content-Type: application/json
+| Método | Rota | Descrição |
+|---|---|---|
+| `POST` | `/api/users` | Cria um usuário |
+| `GET` | `/api/users` | Lista usuários, paginado |
+| `GET` | `/api/users/{id}` | Busca por id |
+| `PUT` | `/api/users/{id}` | Atualiza username, bio e avatar |
+| `DELETE` | `/api/users/{id}` | Remove o usuário |
+| `POST` | `/api/users/{followerId}/follow/{followingId}` | Seguir |
+| `DELETE` | `/api/users/{followerId}/unfollow/{followingId}` | Deixar de seguir |
+| `GET` | `/api/users/{id}/followers` | Seguidores, paginado |
+| `GET` | `/api/users/{id}/following` | Quem o usuário segue, paginado |
 
-{
-  "nome": "Joao Silva",
-  "email": "joao@example.com",
-  "senha": "senha123",
-  "bio": "Desenvolvedor Backend"
-}
+### Posts — `/api/posts`
 
-Response:
+| Método | Rota | Descrição |
+|---|---|---|
+| `POST` | `/api/posts` | Cria um post |
+| `GET` | `/api/posts` | Lista todos, paginado |
+| `GET` | `/api/posts/{id}` | Busca por id |
+| `GET` | `/api/posts/user/{userId}` | Posts de um autor, paginado |
+| `PUT` | `/api/posts/{id}` | Edita conteúdo e imagem |
+| `DELETE` | `/api/posts/{id}` | Remove o post |
+| `POST` | `/api/posts/{id}/like` | Curtir |
+| `DELETE` | `/api/posts/{id}/like` | Descurtir |
+
+### Feed — `/api/feed`
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `GET` | `/api/feed/{userId}` | Posts dos usuários seguidos, paginado |
+
+## Exemplos
+
+### Criar usuário
+
+```bash
+curl -X POST http://localhost:8080/api/users \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "kayo.vidal",
+    "email": "kayo@exemplo.com",
+    "password": "senha-forte",
+    "bio": "Desenvolvedor backend"
+  }'
+```
+
+Resposta:
+
+```json
 {
   "id": 1,
-  "nome": "Joao Silva",
-  "email": "joao@example.com",
-  "bio": "Desenvolvedor Backend",
-  "createdAt": "2024-07-21T10:30:00Z"
+  "username": "kayo.vidal",
+  "email": "kayo@exemplo.com",
+  "bio": "Desenvolvedor backend",
+  "avatarUrl": null,
+  "followersCount": 0,
+  "followingCount": 0,
+  "postsCount": 0,
+  "createdAt": "2026-01-15T10:30:00"
 }
+```
 
-### 2. Fazer Login
+### Criar post
 
-POST http://localhost:8080/api/auth/login
-Content-Type: application/json
+```bash
+curl -X POST http://localhost:8080/api/posts \
+  -H "Content-Type: application/json" \
+  -d '{ "content": "Primeiro post na API.", "authorId": 1 }'
+```
 
-{
-  "email": "joao@example.com",
-  "senha": "senha123"
-}
+### Seguir um usuário e buscar o feed
 
-Response:
-{
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "refreshToken": "...",
-  "expiresIn": 3600
-}
+```bash
+curl -X POST http://localhost:8080/api/users/1/follow/2
+curl "http://localhost:8080/api/feed/1?page=0&size=20"
+```
 
-### 3. Criar Post
+Resposta do feed:
 
-POST http://localhost:8080/api/posts
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "conteudo": "Ola mundo! Meu primeiro post. #desenvolvimento"
-}
-
-Response:
-{
-  "id": 1,
-  "autorId": 1,
-  "conteudo": "Ola mundo! Meu primeiro post. #desenvolvimento",
-  "createdAt": "2024-07-21T10:35:00Z",
-  "curtidas": 0
-}
-
-### 4. Seguir Usuario
-
-POST http://localhost:8080/api/users/2/follow
-Authorization: Bearer <token>
-
-Response:
-{
-  "message": "Agora seguindo Joao Silva"
-}
-
-### 5. Buscar Feed
-
-GET http://localhost:8080/api/feed?page=0&size=20
-Authorization: Bearer <token>
-
-Response:
+```json
 {
   "content": [
     {
-      "id": 5,
-      "autorId": 2,
-      "autorNome": "Maria",
-      "conteudo": "Novo post",
-      "createdAt": "2024-07-21T11:00:00Z",
-      "curtidas": 3
+      "id": 7,
+      "content": "Post de quem eu sigo",
+      "imageUrl": null,
+      "authorId": 2,
+      "authorUsername": "outro.usuario",
+      "authorAvatarUrl": null,
+      "likesCount": 3,
+      "likedByViewer": false,
+      "createdAt": "2026-01-15T11:00:00",
+      "updatedAt": "2026-01-15T11:00:00"
     }
   ],
-  "totalElements": 45,
-  "totalPages": 3
+  "page": 0,
+  "size": 20,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
 }
+```
 
-## Seguranca
+## Estrutura do projeto
 
-- Senhas com bcrypt (10 rounds)
-- CORS configuravel
-- JWT com refresh token
-- Validacao de entrada
-- SQL Injection prevenido (JPA)
-- Rate limiting (opcional)
+```
+src/main/java/com/redesocial/
+├── config/          AppConfig (BCrypt), OpenApiConfig
+├── controller/      UserController, PostController, FeedController
+├── dto/
+│   ├── request/     payloads de entrada, com Bean Validation
+│   └── response/    payloads de saída e o envelope PageResponse
+├── entity/          User, Post, Like, Follow
+├── exception/       BusinessException, ResourceNotFoundException, GlobalExceptionHandler
+├── repository/      interfaces Spring Data
+└── service/         UserService, PostService, FeedService
+```
 
-## Performance
+## Modelo de dados
 
-Metrica                 | Valor
-Response Time (media)   | <100ms
-Requisicoes/segundo     | 1000+
-Conexoes MySQL          | Pool de 10
-Cache Redis             | Opcional
+| Tabela | Observações |
+|---|---|
+| `users` | `username` e `email` únicos; senha em hash BCrypt |
+| `posts` | conteúdo até 280 caracteres; `likes_count` denormalizado |
+| `likes` | relação usuário–post |
+| `follows` | relação usuário–usuário, com índice nos dois lados |
 
-### Indices Otimizados
+As tabelas são criadas pelo Hibernate (`ddl-auto=update`). Não há migrations versionadas —
+veja as limitações abaixo.
 
--- Feed performance
-CREATE INDEX idx_posts_user_id_created 
-ON posts(user_id, created_at DESC);
+## Testes
 
--- Seguidores
-CREATE INDEX idx_followers_user_id 
-ON followers(user_id);
+**O projeto ainda não tem testes automatizados.** O `spring-boot-starter-test` está
+declarado no `pom.xml`, mas nenhuma classe de teste foi escrita.
 
-## Desenvolvimento
+É a próxima dívida a pagar, e a ordem prevista é: testes de serviço para a regra de
+curtida (que não pode duplicar nem deixar o contador inconsistente), para o feed e para as
+validações de cadastro; depois testes de integração dos controllers com `@SpringBootTest`
+e Testcontainers.
 
-### Estrutura de Pastas
+## Limitações conhecidas
 
-src/
-├── main/
-│   ├── java/com/kaymeira/
-│   │   ├── controller/      # REST endpoints
-│   │   ├── service/         # Logica de negocio
-│   │   ├── repository/      # Acesso a dados (JPA)
-│   │   ├── model/           # Entidades
-│   │   ├── config/          # Spring config (JWT, etc)
-│   │   └── exception/       # Tratamento de erros
-│   └── resources/
-│       ├── application.properties
-│       └── db/migration/    # Flyway/Liquibase
-└── test/
-    └── java/...             # Testes unitarios
+Listadas aqui de propósito, para que ninguém descubra depois de clonar:
 
-### Rodando Testes
-
-mvn test
-
-# Teste de integracao
-mvn verify
-
-## Casos de Uso
-
-- Rede social interna corporativa
-- Plataforma de blog com seguimento
-- Comunidade online
-- Mural de anuncios
-- Network profissional
-
-## Deploy em Producao
-
-### AWS ECS/EC2
-
-# Build imagem
-docker build -t 123456789.dkr.ecr.us-east-1.amazonaws.com/rede-social:1.0 .
-
-# Push
-docker push 123456789.dkr.ecr.us-east-1.amazonaws.com/rede-social:1.0
-
-# Deploy via CloudFormation ou Terraform
-
-### Heroku
-
-git push heroku main
+1. **Sem autenticação.** Todos os endpoints estão abertos. Qualquer cliente pode criar um
+   post em nome de qualquer `authorId` e fazer qualquer usuário seguir qualquer outro.
+2. **Sem testes automatizados.**
+3. **Sem migrations.** O schema é gerado por `ddl-auto=update`, que serve para
+   desenvolvimento e não para produção — ele não remove colunas, não versiona mudanças e
+   não permite rollback. Flyway ou Liquibase antes de qualquer uso real.
+4. **Credenciais padrão.** `root`/`root` no `.env.example` e no Compose; servem para subir
+   rápido em máquina local, não para ambiente exposto.
+5. **Sem rate limiting e sem CORS configurado.**
+6. **Nenhuma medição de performance foi feita.** Os índices foram declarados por análise
+   dos padrões de acesso, não a partir de profiling.
 
 ## Roadmap
 
-- Sistema de curtidas em posts
-- Comentarios em posts
-- Direct messages entre usuarios
-- Notificacoes real-time (WebSocket)
-- Busca avancada (Elasticsearch)
-- Upload de imagens (S3)
-- Rate limiting por API key
+1. Autenticação JWT conforme o desenho acima, movendo `authorId` e `followerId` para o token
+2. Testes de serviço e de integração
+3. Migrations com Flyway
+4. Comentários em posts
+5. Rate limiting por IP e por usuário
 
-## Sobre
+## Licença
 
-Projeto demonstra:
-- Spring Boot 3 com Java 21
-- Padroes REST profissionais
-- Seguranca (JWT, bcrypt)
-- ORM eficiente (JPA/Hibernate)
-- Containerizacao com Docker
-- Otimizacao de queries
-- Boas praticas de codigo
-
-## Licenca
-
-MIT
+[MIT](LICENSE)
 
 ---
 
-Perguntas? Abra uma issue: github.com/Kaymevidal/Rede-social-minimalista/issues
+Desenvolvido por [Kayo Vidal](https://github.com/Kaymevidal).
