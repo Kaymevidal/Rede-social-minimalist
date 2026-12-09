@@ -295,7 +295,8 @@ Listadas aqui de propósito, para que ninguém descubra depois de clonar:
 
 ## Licença
 
-[MIT](LICENSE)
+Ainda não definida. Até que uma licença seja adicionada, o código permanece com
+todos os direitos reservados — está público para avaliação técnica, não para reuso.
 
 ---
 
